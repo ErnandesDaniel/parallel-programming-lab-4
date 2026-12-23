@@ -26,8 +26,10 @@ Merge = умножение (V=3), Sort = HeapSort (V=3), Reduce = сумма `si
   под мьютексом `g_prog_mu`, ожидание — на условной переменной с монотонными
   часами (`pthread_cond_timedwait`); раз в секунду печатает `Прогресс: N%`.
 - **Время** — `clock_gettime(CLOCK_MONOTONIC)`.
-- Generate — с независимыми зёрнами (как в ЛР3), сортировка половин + слияние;
-  **X совпадает с lab3 бит-в-бит**.
+- Generate — тот же поток `rand_r`, что в ЛР1, блоками через `rand_advance`
+  (skip-ahead), сортировка половин + слияние; **X совпадает с lab3 и lab1**
+  (verify: `-54.999959876, -40.237577942, 29.856789351, …`;
+  сумма 100 экспериментов при N = 18 000: `1562.332374870`).
 - В `stderr` печатаются настройки и время по этапам: `stage_ms: Generate=…
   Map=… Merge=… Sort=… Reduce=…`.
 
@@ -36,9 +38,9 @@ Merge = умножение (V=3), Sort = HeapSort (V=3), Reduce = сумма `si
 ```sh
 make                                   # gcc -O3 -Wall -Werror -pthread -o lab4 lab4.c -lm
 
-LAB4_THREADS=6 ./lab4 18000            # ~46 мс; печатает «Прогресс: …%» на больших N
-LAB4_THREADS=6 ./lab4 800000           # ~2.8 с
-./lab4 18000 verify                    # 5 экспериментов, печать X (как в lab3)
+LAB4_THREADS=6 ./lab4 18000            # ~48 мс; печатает «Прогресс: …%» на больших N
+LAB4_THREADS=6 ./lab4 800000           # ~2.9 с
+./lab4 18000 verify                    # 5 экспериментов, печать X (как в lab3 и lab1)
 
 LAB4_THREADS=6 LAB4_SCHED=guided LAB4_CHUNK=16 ./lab4 800000
 LAB4_THREADS=6 LAB4_SCHED=dynamic LAB4_CHUNK=64 ./lab4 800000

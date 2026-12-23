@@ -18,7 +18,8 @@
  *   - поток-индикатор прогресса -- отдельный pthread; общая переменная
  *     g_done защищена мьютексом (и условной переменной);
  *   - время -- clock_gettime(CLOCK_MONOTONIC) (монотонные часы);
- *   - те же Generate (независимые зёрна), сортировка половин + слияние,
+ *   - те же Generate (тот же поток rand_r, что в ЛР1, блоками через
+ *     rand_advance -- не зависит от числа потоков), сортировка половин + слияние,
  *     X совпадает с lab3.
  *
  * Настройки (переменные окружения):
@@ -366,16 +367,45 @@ static double uniform(unsigned int *seed, double lo, double hi)
     return lo + (hi - lo) * u;
 }
 
-/* Детерминированное зерно элемента: зависит только от номера эксперимента,
- * индекса элемента и тега массива -- не зависит от числа потоков. */
-static unsigned int element_seed(unsigned int exp, unsigned int idx, unsigned int tag)
-{
-    unsigned int x = exp * 2654435761u + idx * 2246822519u + tag;
+/* --- Генерация, совпадающая с ЛР1 и не зависящая от числа потоков ---
+ * В ЛР1 значения порождались последовательным потоком rand_r: seed = номер
+ * эксперимента, сначала N вызовов для M1, затем N/2 для M2 (тот же seed).
+ * В glibc один вызов rand_r -- это три шага линейного конгруэнтного
+ * генератора next = next * 1103515245 + 12345 (mod 2^32). Поэтому состояние
+ * перед j-м вызовом можно вычислить независимо от предыдущих (пропустить j
+ * вызовов), а внутри блока вызывать обычный rand_r -- числа те же, что в ЛР1. */
+#define RAND_A 1103515245u
+#define RAND_C 12345u
 
-    x ^= x >> 16;
-    x *= 0x7feb352du;
-    x ^= x >> 15;
-    return x;
+/* Один вызов rand_r (glibc) = три шага ЛКГ. */
+static unsigned int rand3(unsigned int s)
+{
+    s = s * RAND_A + RAND_C;
+    s = s * RAND_A + RAND_C;
+    s = s * RAND_A + RAND_C;
+    return s;
+}
+
+/* Состояние seed после k вызовов rand_r (k >= 0): двоичное возведение
+ * аффинного преобразования f(x) = m*x + b (mod 2^32) в степень k. */
+static unsigned int rand_advance(unsigned int seed, long long k)
+{
+    unsigned int f0 = rand3(0u);
+    unsigned int f1 = rand3(1u);
+    unsigned int m = f1 - f0;       /* f(x) = m*x + b */
+    unsigned int b = f0;
+    unsigned int rm = 1u, rb = 0u;  /* накопленное f^k: x -> rm*x + rb */
+
+    while (k > 0) {
+        if (k & 1) {
+            rb = m * rb + b;
+            rm = m * rm;
+        }
+        b = m * b + b;
+        m = m * m;
+        k >>= 1;
+    }
+    return rm * seed + rb;
 }
 
 /* Просеивание вниз для пирамидальной сортировки. */
@@ -449,29 +479,30 @@ static void merge_sorted(const double *a, int na, const double *b, int nb, doubl
 typedef struct {
     double *a;
     unsigned int exp;
+    long long offset;   /* позиция в потоке rand_r: 0 для M1, N для M2 */
 } gen_ctx_t;
 
 static void job_gen_m1(int lo, int hi, int tid, void *vctx)
 {
     gen_ctx_t *c = (gen_ctx_t *)vctx;
+    unsigned int s = rand_advance(c->exp, (long long)lo);
     int j;
 
     (void)tid;
     for (j = lo; j < hi; j++) {
-        unsigned int seed = element_seed(c->exp, (unsigned int)j, 0u);
-        c->a[j] = uniform(&seed, 1.0, GEN_A);
+        c->a[j] = uniform(&s, 1.0, GEN_A);
     }
 }
 
 static void job_gen_m2(int lo, int hi, int tid, void *vctx)
 {
     gen_ctx_t *c = (gen_ctx_t *)vctx;
+    unsigned int s = rand_advance(c->exp, c->offset + (long long)lo);
     int j;
 
     (void)tid;
     for (j = lo; j < hi; j++) {
-        unsigned int seed = element_seed(c->exp, (unsigned int)j, 0x5bd1e995u);
-        c->a[j] = uniform(&seed, GEN_A, 10.0 * GEN_A);
+        c->a[j] = uniform(&s, GEN_A, 10.0 * GEN_A);
     }
 }
 
@@ -629,12 +660,14 @@ static double run_experiments(int experiments, int verify, int n, int n2,
 
         ts = now_sec();
 
-        /* --- Generate: у каждого элемента своё зерно --- */
+        /* --- Generate: тот же поток rand_r, что в ЛР1, блоками --- */
         gm1.a = m1;
         gm1.exp = (unsigned int)exp;
+        gm1.offset = 0;
         pool_run(job_gen_m1, &gm1, n);
         gm2.a = m2;
         gm2.exp = (unsigned int)exp;
+        gm2.offset = (long long)n;
         pool_run(job_gen_m2, &gm2, n2);
         stage[0] += now_sec() - ts;
 

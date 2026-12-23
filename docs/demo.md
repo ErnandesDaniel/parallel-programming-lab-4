@@ -8,7 +8,7 @@
 
 | Файл | Что это |
 |---|---|
-| `lab4.c` | pthread-версия: пул потоков, расписания static/dynamic/guided, привязка к ядрам, поток прогресса под мьютексом, время `clock_gettime(CLOCK_MONOTONIC)` |
+| `lab4.c` | pthread-версия: пул потоков, расписания static/dynamic/guided, привязка к ядрам, поток прогресса под мьютексом, время `clock_gettime(CLOCK_MONOTONIC)`, Generate через `rand_advance` |
 | `Makefile` | `gcc -O3 -Wall -Werror -pthread -o lab4 lab4.c -lm` |
 | `scripts/lab4.py` | Сравнение с OpenMP по N, профиль этапов, варианты, графики |
 | `results/series_compare.csv`, `profile_stages.csv`, `variants.csv` | Замеры (+ `lab3_series_N.csv` — данные ЛР3) |
@@ -21,11 +21,11 @@
 cd parallel-programming-lab-4
 make
 
-LAB4_THREADS=6 ./lab4 18000               # ~46–51 мс (OpenMP ~46 мс, seq ~104 мс)
-LAB4_THREADS=6 ./lab4 800000              # ~2.7–2.8 с; печатает «Прогресс: ..%» и stage_ms
-./lab4 18000 verify                       # X: 23.214170853, 9.942620738, … — как в lab3
+LAB4_THREADS=6 ./lab4 18000               # ~48 мс (OpenMP ~47 мс, seq ~110 мс)
+LAB4_THREADS=6 ./lab4 800000              # ~2.9 с; печатает «Прогресс: ..%» и stage_ms
+./lab4 18000 verify                       # X: -54.999959876, -40.237577942, … — как в lab3 и lab1
 LAB4_THREADS=6 LAB4_SCHED=dynamic LAB4_CHUNK=1 ./lab4 18000   # ~200 мс — плохо (атомик на порцию)
-LAB4_THREADS=6 LAB4_SCHED=guided LAB4_CHUNK=16 ./lab4 18000   # ~47 мс
+LAB4_THREADS=6 LAB4_SCHED=guided LAB4_CHUNK=16 ./lab4 18000   # ~50 мс
 LAB4_THREADS=6 LAB4_AFFINITY=1 ./lab4 800000
 ```
 
@@ -39,10 +39,11 @@ LAB4_THREADS=6 LAB4_AFFINITY=1 ./lab4 800000
   увеличивает атомарный `generation`; потоки крутятся в коротком спине
   (`__builtin_ia32_pause`) на `generation`, выполняют порцию и делают
   `fetch_add` в `finished`; мастер ждёт `finished == T`.
-- **Задания** (по этапам): `job_gen_m1`, `job_gen_m2` (зёрна `element_seed`),
-  `job_map_m1`, `job_copy_m2`, `job_map_m2`, `job_merge`, `job_sort` (диапазон
-  `[0,2)` — две половины), `job_min`/`job_sum` (частичные результаты в
-  `partial[tid]`, потом свёртка в мастере).
+- **Задания** (по этапам): `job_gen_m1`, `job_gen_m2` (skip-ahead: `rand_advance`
+  от `lo`, внутри блока обычный `rand_r` — как в ЛР1), `job_map_m1`,
+  `job_copy_m2`, `job_map_m2`, `job_merge`, `job_sort` (диапазон `[0,2)` — две
+  половины), `job_min`/`job_sum` (частичные результаты в `partial[tid]`, потом
+  свёртка в мастере).
 - **Расписания**: static — блочное `[n*tid/T, n*(tid+1)/T)`; dynamic —
   `fetch_add(chunk)` на общий счётчик `next`; guided — порция ≈ остаток/(2·T),
   не меньше chunk, через CAS. Для задания сортировки порция всегда 1 (аналог
@@ -52,44 +53,45 @@ LAB4_THREADS=6 LAB4_AFFINITY=1 ./lab4 800000
 - **Поток прогресса**: отдельный pthread; `g_done`/`g_total` под мьютексом
   `g_prog_mu`; ожидание — `pthread_cond_timedwait` с монотонными часами; при
   `g_done == g_total` — выход; раз в секунду `printf("Прогресс: %d%%")`.
-- **Время** — `clock_gettime(CLOCK_MONOTONIC)`; X совпадает с `lab3` бит-в-бит.
+- **Время** — `clock_gettime(CLOCK_MONOTONIC)`; X совпадает с lab3 и lab1.
 
 ## 4. Что показывают графики
 
 **`compare_omp_pthreads.png`**:
 - время: seq, OpenMP, pthreads при 6 потоках по N (лог. шкала);
-- ускорение: OpenMP ~2.16–2.34, pthreads ~2.08–2.20 на больших N (OpenMP
-  быстрее на ~5–10 %);
-- на малых N OpenMP заметно быстрее (N=500: 1.74 против 2.66 мс, S 1.30 против
-  0.85; N=1000: 2.81 против 3.27 мс) — дороже диспетчеризация заданий.
+- ускорение: OpenMP ~2.22–2.33, pthreads ~2.21–2.30 на больших N — различия
+  в пределах разброса (на 800 000: 2949.5 против 2887.9 мс, S 2.240 против
+  2.288; на 18 000: 47.44 против 48.42 мс);
+- на малых N обе версии близки (250: 1.29 против 1.51 мс; 500–1000 — на уровне).
 
 **`stage_shares.png`** — нормированная диаграмма с областями и накоплением
 (доли этапов по N, отдельно OpenMP и pthreads):
-- на больших N: Sort ≈ 80 %, Reduce ≈ 9 %, Map ≈ 6.5 %, Generate ≈ 4 %,
+- на больших N: Sort ≈ 80 %, Reduce ≈ 9.2 %, Map ≈ 6.5 %, Generate ≈ 4 %,
   Merge ≈ 0.4 % — у обеих программ доли практически совпадают;
 - Sort параллелится только на 2 половины → предел ускорения ~2.2–2.3.
 
 **`variants.png`** — варианты pthreads при N = 18 000 и 800 000:
-- N=18 000: static 45.7; static+affinity 48.4; dynamic,1 203.5; dynamic,16
-  55.5; dynamic,64 47.8; guided,1 49.3; guided,16 47.4; 1 поток 103.4 мс;
-- N=800 000: static 3108; static+affinity 3036; dynamic,64 3130; guided,16
-  2953; 1 поток 6380 мс (разброс между сериями до ±10 %).
+- N=18 000: static 48.7; static+affinity 56.5; dynamic,1 200.6; dynamic,16
+  57.4; dynamic,64 50.6; guided,1 51.8; guided,16 49.6; 1 поток 106.2 мс;
+- N=800 000: static 3142.5; static+affinity 3006.9; dynamic,64 3299.7;
+  guided,16 2973.4; 1 поток 6226.5 мс (разброс между сериями до ±10 %).
 
 ## 5. Главные находки для защиты
 
 1. **Sync пула решает всё**: на mutex/condvar pthread-пул давал 147 мс при
    N=18 000 (3× хуже OpenMP); после перехода на атомарный спин с `pause` —
-   46–51 мс, как у OpenMP.
+   ~48 мс, как у OpenMP.
 2. **dynamic chunk=1** в нашей реализации — атомик на каждую порцию →
-   203 мс на N=18 000 (в 4.5 раза медленнее static); guided с chunk=1 и
-   dynamic/guided с chunk ≥ 64 — в пределах 47–55 мс.
+   200.6 мс на N=18 000 (в 4 раза медленнее static); guided с chunk=1 и
+   dynamic/guided с chunk ≥ 64 — в пределах 50–57 мс.
 3. **Баг с сортировкой**: если применять chunk≥16 к заданию из 2 половин, один
    поток забирает обе → сортировка сериализуется (N=800 000 ~5000 мс вместо
-   ~2800). Исправлено: для задания сортировки порция всегда 1.
+   ~2900). Исправлено: для задания сортировки порция всегда 1.
 4. **Affinity** (pthread_setaffinity_np на чётные CPU) — эффект в пределах
-   разброса (±2–5 %): на WSL2 vCPU всё равно планирует гипервизор Windows.
-5. **Трудозатраты**: `lab1.c` 233 строки → `lab3.c` 479 (+246) → `lab4.c` 827
-   (+348 к ЛР3, +594 к ЛР1). Оценка времени: OpenMP ~1–1.5 ч, pthreads
+   разброса (±4–15 %): на WSL2 vCPU всё равно планирует гипервизор Windows.
+5. **Трудозатраты**: `lab1.c` 233 строки → `lab3.c` 533 (+300) → `lab4.c` 860
+   (+327 к ЛР3, +627 к ЛР1). Оценка времени: OpenMP ~1–1.5 ч, pthreads
    ~3–4 ч (в 2–3 раза больше).
-6. **1 поток** у pthread-версии даёт ~seq (103.4 против 103.9 мс на N=18 000);
-   X совпадает с OpenMP бит-в-бит.
+6. **1 поток** у pthread-версии даёт ~seq (106.2 против 110.5 мс на N=18 000);
+   X совпадает с OpenMP и ЛР1 (`-54.999959876, -40.237577942, …`; сумма
+   100 экспериментов 1562.332374870).
