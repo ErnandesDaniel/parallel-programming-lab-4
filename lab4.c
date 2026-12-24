@@ -2,13 +2,16 @@
  * Лабораторная работа №4. Высокопроизводительные вычисления.
  * Распараллеливание алгоритмов с использованием стандарта POSIX Threads.
  *
- * Та же задача и вариант, что в ЛР1-ЛР3; исходная программа -- лаб3 (OpenMP):
- *   Map M1  (табл. 1, B=7, V=5) : M1[i] = (M1[i] / pi)^3
+ * Та же задача и вариант, что в ЛР1-ЛР3 (вариант 768):
+ *   Map M1  (табл. 1, B=7, V=3) : M1[i] = |tanh(M1[i]) - 1|
  *   Map M2  (табл. 2, B=8, V=1) : M2[i] = |sin(M2[i] + M2[i-1])|
- *   Merge   (табл. 3, B=6, V=3) : M2[i] = M1[i] * M2[i]
- *   Sort    (табл. 4, B=6, V=3) : пирамидальная сортировка (HeapSort)
+ *   Merge   (табл. 3, B=6, V=5) : M2[i] = min(M1[i], M2[i])
+ *   Sort    (табл. 4, B=6, V=5) : сортировка вставками (Insertion sort)
  *   Reduce                      : сумма sin(M2[i]) для элементов, у которых
  *                                 целая часть M2[i] / min(M2) чётна
+ *
+ * Поправки против вырождения (как в ЛР1): диапазон M1 -- [0.01, 3],
+ * в Map M1 берётся модуль |tanh(x) - 1|.
  *
  * Отличие от lab3.c: вместо директив OpenMP -- стандарт POSIX Threads:
  *   - пул из рабочего числа потоков (создаются один раз за запуск);
@@ -47,10 +50,12 @@
 #include <sched.h>
 #include <pthread.h>
 
-#define PI 3.14159265358979323846
+/* A = 768 (таблица вариантов). Граница диапазона M2 на этапе Generate. */
+#define GEN_A 768.0
 
-/* A = Ф*И*О. Используется как граница диапазона на этапе Generate. */
-#define GEN_A 784.0
+/* Диапазон M1 (изменён с [1, A] против вырождения tanh, см. ЛР1). */
+#define M1_LO 0.01
+#define M1_HI 3.0
 
 #ifndef EXPERIMENTS
 #define EXPERIMENTS 100
@@ -408,47 +413,20 @@ static unsigned int rand_advance(unsigned int seed, long long k)
     return rm * seed + rb;
 }
 
-/* Просеивание вниз для пирамидальной сортировки. */
-static void sift_down(double *a, long long root, long long end)
+/* Этап Sort (табл. 4, V=5): сортировка вставками по возрастанию. */
+static void insertion_sort(double *a, int n)
 {
-    while (2 * root + 1 <= end) {
-        long long child = 2 * root + 1;
-        long long swap_to = root;
+    int i, j;
 
-        if (a[swap_to] < a[child]) {
-            swap_to = child;
-        }
-        if (child + 1 <= end && a[swap_to] < a[child + 1]) {
-            swap_to = child + 1;
-        }
-        if (swap_to == root) {
-            return;
-        }
-        {
-            double tmp = a[root];
-            a[root] = a[swap_to];
-            a[swap_to] = tmp;
-        }
-        root = swap_to;
-    }
-}
+    for (i = 1; i < n; i++) {
+        double key = a[i];
 
-/* Пирамидальная сортировка по возрастанию. */
-static void heap_sort(double *a, int n)
-{
-    long long start, end;
-
-    if (n < 2) {
-        return;
-    }
-    for (start = (long long)(n - 2) / 2; start >= 0; start--) {
-        sift_down(a, start, (long long)n - 1);
-    }
-    for (end = (long long)n - 1; end > 0; end--) {
-        double tmp = a[end];
-        a[end] = a[0];
-        a[0] = tmp;
-        sift_down(a, 0, end - 1);
+        j = i - 1;
+        while (j >= 0 && a[j] > key) {
+            a[j + 1] = a[j];
+            j--;
+        }
+        a[j + 1] = key;
     }
 }
 
@@ -490,7 +468,7 @@ static void job_gen_m1(int lo, int hi, int tid, void *vctx)
 
     (void)tid;
     for (j = lo; j < hi; j++) {
-        c->a[j] = uniform(&s, 1.0, GEN_A);
+        c->a[j] = uniform(&s, M1_LO, M1_HI);
     }
 }
 
@@ -517,8 +495,7 @@ static void job_map_m1(int lo, int hi, int tid, void *vctx)
 
     (void)tid;
     for (j = lo; j < hi; j++) {
-        double t = c->a[j] / PI;
-        c->a[j] = t * t * t;
+        c->a[j] = fabs(tanh(c->a[j]) - 1.0);
     }
 }
 
@@ -562,7 +539,7 @@ static void job_merge(int lo, int hi, int tid, void *vctx)
 
     (void)tid;
     for (j = lo; j < hi; j++) {
-        c->m2[j] = c->m1[j] * c->m2[j];
+        c->m2[j] = (c->m1[j] < c->m2[j]) ? c->m1[j] : c->m2[j];
     }
 }
 
@@ -582,9 +559,9 @@ static void job_sort(int lo, int hi, int tid, void *vctx)
     (void)tid;
     for (k = lo; k < hi; k++) {
         if (k == 0) {
-            heap_sort(c->a, nl);
+            insertion_sort(c->a, nl);
         } else {
-            heap_sort(c->a + nl, nr);
+            insertion_sort(c->a + nl, nr);
         }
     }
 }

@@ -39,8 +39,8 @@ STAGE_RE = re.compile(
     r"Sort=([0-9.]+)\s+Reduce=([0-9.]+)")
 STAGES = ["Generate", "Map", "Merge", "Sort", "Reduce"]
 
-POINTS = [250, 500, 1000, 2000, 4000, 8000, 12000, 18000, 96200, 174400,
-          252600, 330800, 409000, 487200, 565400, 643600, 721800, 800000]
+POINTS = [3250, 6500, 11850, 17200, 22550, 27900, 33250, 38600, 43950,
+          49300, 54650, 60000]
 
 
 def write_csv(path, header, rows):
@@ -184,7 +184,7 @@ def cmd_variants(a):
     big = {"static", "static + affinity", "dynamic, chunk=64", "guided, chunk=16",
            "1 поток"}
 
-    plan = [(18000, all_cfg, 5), (800000, [c for c in all_cfg if c[0] in big], 3)]
+    plan = [(6500, all_cfg, 5), (60000, [c for c in all_cfg if c[0] in big], 3)]
     rows = []
     for n, cfgs, repeats in plan:
         print("Варианты pthreads, N=%d, повторов %d:" % (n, repeats), flush=True)
