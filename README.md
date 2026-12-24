@@ -7,10 +7,12 @@ OpenMP) и переписан на pthreads.
 
 ## Вариант
 
-`A = Ф·И·О = 14 · 7 · 8 = 784`, `A mod 47 = 32`; `V = 1 + ((A mod 47) mod B)`.
-Map M1 = `(x/π)³` (V=5), Map M2 = `|sin(M2[i]+M2[i-1])|` (V=1),
-Merge = умножение (V=3), Sort = HeapSort (V=3), Reduce = сумма `sin` по
-чётным `(int)(M2[i]/min)`.
+`A = 768`, `A mod 47 = 16`; `V = 1 + ((A mod 47) mod B)`.
+Map M1 = `|tanh(x) − 1|` (V=3), Map M2 = `|sin(M2[i]+M2[i-1])|` (V=1),
+Merge = `min(M1, M2)` (V=5), Sort = сортировка вставками (V=5),
+Reduce = сумма `sin` по чётным `(int)(M2[i]/min)`. Диапазоны Generate:
+`M1` — `[0.01, 3]`, `M2` — `[A, 10·A] = [768, 7680]`. Поправки против
+вырождения (диапазон M1 и модуль в Map M1) — см. README ЛР1.
 
 ## Что сделано (pthreads вместо OpenMP)
 
@@ -28,8 +30,7 @@ Merge = умножение (V=3), Sort = HeapSort (V=3), Reduce = сумма `si
 - **Время** — `clock_gettime(CLOCK_MONOTONIC)`.
 - Generate — тот же поток `rand_r`, что в ЛР1, блоками через `rand_advance`
   (skip-ahead), сортировка половин + слияние; **X совпадает с lab3 и lab1**
-  (verify: `-54.999959876, -40.237577942, 29.856789351, …`;
-  сумма 100 экспериментов при N = 18 000: `1562.332374870`).
+  (проверяется в `verify`).
 - В `stderr` печатаются настройки и время по этапам: `stage_ms: Generate=…
   Map=… Merge=… Sort=… Reduce=…`.
 
@@ -38,13 +39,12 @@ Merge = умножение (V=3), Sort = HeapSort (V=3), Reduce = сумма `si
 ```sh
 make                                   # gcc -O3 -Wall -Werror -pthread -o lab4 lab4.c -lm
 
-LAB4_THREADS=6 ./lab4 18000            # ~48 мс; печатает «Прогресс: …%» на больших N
-LAB4_THREADS=6 ./lab4 800000           # ~2.9 с
-./lab4 18000 verify                    # 5 экспериментов, печать X (как в lab3 и lab1)
+LAB4_THREADS=6 ./lab4 N                # 100 экспериментов (на больших N печатает «Прогресс: …%»)
+./lab4 N verify                        # 5 экспериментов, печать X (как в lab3 и lab1)
 
-LAB4_THREADS=6 LAB4_SCHED=guided LAB4_CHUNK=16 ./lab4 800000
-LAB4_THREADS=6 LAB4_SCHED=dynamic LAB4_CHUNK=64 ./lab4 800000
-LAB4_THREADS=6 LAB4_AFFINITY=1 ./lab4 800000
+LAB4_THREADS=6 LAB4_SCHED=guided LAB4_CHUNK=16 ./lab4 N
+LAB4_THREADS=6 LAB4_SCHED=dynamic LAB4_CHUNK=64 ./lab4 N
+LAB4_THREADS=6 LAB4_AFFINITY=1 ./lab4 N
 ```
 
 Переменные окружения: `LAB4_THREADS` (по умолчанию — число логических CPU),
