@@ -10,8 +10,11 @@
  *   Reduce                      : сумма sin(M2[i]) для элементов, у которых
  *                                 целая часть M2[i] / min(M2) чётна
  *
- * Поправки против вырождения (как в ЛР1): диапазон M1 -- [0.01, 3],
- * в Map M1 берётся модуль |tanh(x) - 1|.
+ * Поправки против вырождения (как в ЛР1, п. 1.5 методички):
+ *   - диапазон M1 -- [0.01, 3] (при [1, A] tanh(x) при x >= ~19 равен 1.0
+ *     в double и ~97.7 % M1 обнулялись бы);
+ *   - в Map M1 берётся модуль |tanh(x) - 1| (иначе M1 <= 0 <= M2 и min
+ *     всегда выбирал бы M1).
  *
  * Отличие от lab3.c: вместо директив OpenMP -- стандарт POSIX Threads:
  *   - пул из рабочего числа потоков (создаются один раз за запуск);
@@ -532,6 +535,9 @@ typedef struct {
     const double *m1;
 } merge_ctx_t;
 
+/* Этап Merge (табл. 3, V=5): M2[i] = min(M1[i], M2[i]).
+ * M2 по условию длины N/2, общие индексы M1 и M2 -- 0..n2-1 (вторая половина
+ * M1 после Map в Merge не участвует). */
 static void job_merge(int lo, int hi, int tid, void *vctx)
 {
     merge_ctx_t *c = (merge_ctx_t *)vctx;
@@ -750,7 +756,7 @@ int main(int argc, char *argv[])
         verify = 1;
     }
     experiments = verify ? VERIFY_EXPERIMENTS : EXPERIMENTS;
-    n2 = n / 2;
+    n2 = n / 2;   /* размер M2 по условию задачи: N/2 */
 
     /* --- настройки из переменных окружения --- */
     ncpu = sysconf(_SC_NPROCESSORS_ONLN);
